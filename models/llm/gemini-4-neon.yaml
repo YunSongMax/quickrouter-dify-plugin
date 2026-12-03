@@ -1,0 +1,30 @@
+model: gemini-4-neon
+label:
+  en_US: Gemini 4 Neon
+  zh_Hans: Gemini 4 Neon
+model_type: llm
+features:
+- tool-call
+- vision
+- structured-output
+model_properties:
+  mode: chat
+  context_size: 1048576
+parameter_rules:
+- name: max_tokens
+  use_template: max_tokens
+  default: 2048
+  min: 1
+  max: 8192
+- name: response_format
+  label:
+    en_US: Response format
+    zh_Hans: 响应格式
+  type: string
+  options:
+  - text
+  - json_object
+  - json_schema
+  required: false
+- name: json_schema
+  use_template: json_schema

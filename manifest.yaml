@@ -1,0 +1,34 @@
+version: 0.0.1
+type: plugin
+author: yunsongmax
+name: quickrouter
+label:
+  en_US: QuickRouter
+  zh_Hans: QuickRouter 大模型 API
+description:
+  en_US: Connect Dify to QuickRouter for chat, streaming, image inputs, tool calls, and structured output.
+  zh_Hans: 通过 QuickRouter 在 Dify 中接入大模型对话、流式输出、图片输入、工具调用与结构化输出。
+created_at: '2026-12-03T00:00:00+08:00'
+icon: icon.svg
+repo: https://github.com/YunSongMax/quickrouter-dify-plugin
+contact: support@quickrouter.ai
+privacy: ./PRIVACY.md
+resource:
+  memory: 268435456
+  permission:
+    model:
+      enabled: false
+plugins:
+  models:
+    - provider/quickrouter.yaml
+network:
+  domains:
+    - api.quickrouter.ai
+meta:
+  version: 0.0.1
+  minimum_dify_version: '1.20.0'
+  arch: [amd64, arm64]
+  runner:
+    language: python
+    version: '3.12'
+    entrypoint: main

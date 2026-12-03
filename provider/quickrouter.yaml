@@ -1,0 +1,167 @@
+provider: quickrouter
+label:
+  en_US: QuickRouter
+  zh_Hans: QuickRouter 大模型 API
+description:
+  en_US: OpenAI-compatible access to QuickRouter chat models.
+  zh_Hans: 通过 OpenAI 兼容协议接入 QuickRouter 对话模型。
+icon_small:
+  en_US: icon.svg
+  zh_Hans: icon.svg
+icon_large:
+  en_US: icon.svg
+  zh_Hans: icon.svg
+background: '#F5F1FB'
+help:
+  title:
+    en_US: Manage QuickRouter API Keys
+    zh_Hans: 获取 QuickRouter API Key
+  url:
+    en_US: https://api.quickrouter.ai/console/token
+    zh_Hans: https://api.quickrouter.ai/console/token
+supported_model_types:
+- llm
+configurate_methods:
+- predefined-model
+- customizable-model
+provider_credential_schema:
+  credential_form_schemas:
+  - variable: api_key
+    label:
+      en_US: API Key
+      zh_Hans: API 密钥
+    type: secret-input
+    required: true
+    placeholder:
+      en_US: Paste your QuickRouter API Key
+      zh_Hans: 粘贴 QuickRouter API Key
+  - variable: endpoint_url
+    label:
+      en_US: API Base URL
+      zh_Hans: API 基础地址
+    type: text-input
+    required: false
+    default: https://api.quickrouter.ai/v1
+    placeholder:
+      en_US: Leave blank to use the official endpoint
+      zh_Hans: 留空使用官方端点
+model_credential_schema:
+  model:
+    label:
+      en_US: Model ID
+      zh_Hans: 模型 ID
+    placeholder:
+      en_US: Exact ID from the QuickRouter console
+      zh_Hans: 填入控制台显示的完整型号
+  credential_form_schemas:
+  - variable: api_key
+    label:
+      en_US: API Key
+      zh_Hans: API 密钥
+    type: secret-input
+    required: true
+    placeholder:
+      en_US: Paste your QuickRouter API Key
+      zh_Hans: 粘贴 QuickRouter API Key
+  - variable: endpoint_url
+    label:
+      en_US: API Base URL
+      zh_Hans: API 基础地址
+    type: text-input
+    required: false
+    default: https://api.quickrouter.ai/v1
+    placeholder:
+      en_US: Leave blank to use the official endpoint
+      zh_Hans: 留空使用官方端点
+  - variable: context_size
+    label:
+      en_US: Context size
+      zh_Hans: 上下文长度
+    type: text-input
+    required: false
+    default: '8192'
+  - variable: max_output_tokens
+    label:
+      en_US: Maximum output tokens
+      zh_Hans: 最大输出 Token
+    type: text-input
+    required: false
+    default: '4096'
+  - variable: token_parameter
+    label:
+      en_US: Output limit parameter
+      zh_Hans: 输出上限字段
+    type: select
+    required: false
+    default: auto
+    options:
+    - value: auto
+      label:
+        en_US: Automatic by model ID
+        zh_Hans: 按型号自动选择
+    - value: max_tokens
+      label:
+        en_US: max_tokens
+        zh_Hans: max_tokens
+    - value: max_completion_tokens
+      label:
+        en_US: max_completion_tokens
+        zh_Hans: max_completion_tokens
+  - variable: vision_support
+    label:
+      en_US: Vision input
+      zh_Hans: 图片输入
+    type: select
+    required: false
+    default: disabled
+    options:
+    - value: disabled
+      label:
+        en_US: Disabled
+        zh_Hans: 关闭
+    - value: enabled
+      label:
+        en_US: Enabled on my model route
+        zh_Hans: 我的模型线路支持
+  - variable: tool_support
+    label:
+      en_US: Tool calling
+      zh_Hans: 工具调用
+    type: select
+    required: false
+    default: disabled
+    options:
+    - value: disabled
+      label:
+        en_US: Disabled
+        zh_Hans: 关闭
+    - value: enabled
+      label:
+        en_US: Enabled on my model route
+        zh_Hans: 我的模型线路支持
+  - variable: schema_support
+    label:
+      en_US: Native JSON Schema
+      zh_Hans: 原生 JSON Schema
+    type: select
+    required: false
+    default: disabled
+    options:
+    - value: disabled
+      label:
+        en_US: Disabled
+        zh_Hans: 关闭
+    - value: enabled
+      label:
+        en_US: Enabled on my model route
+        zh_Hans: 我的模型线路支持
+models:
+  llm:
+    position: models/llm/_position.yaml
+    predefined:
+    - models/llm/*.yaml
+extra:
+  python:
+    provider_source: provider/quickrouter.py
+    model_sources:
+    - models/llm/llm.py
