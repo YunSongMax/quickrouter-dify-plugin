@@ -2,6 +2,8 @@ version: 0.0.1
 type: plugin
 author: yunsongmax
 name: quickrouter
+tags:
+  - agent
 label:
   en_US: QuickRouter
   zh_Hans: QuickRouter 大模型 API
