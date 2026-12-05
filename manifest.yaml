@@ -26,6 +26,7 @@ plugins:
 network:
   domains:
     - api.quickrouter.ai
+    - quickrouter.ai
 meta:
   version: 0.0.1
   minimum_dify_version: '1.20.0'

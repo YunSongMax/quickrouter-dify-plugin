@@ -1,5 +1,10 @@
 import json
 import re
+from collections.abc import Callable, Iterator
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from time import sleep
+from typing import TypeVar
 from urllib.parse import urlsplit
 
 import httpx
@@ -7,10 +12,17 @@ import httpx
 
 BASE_URL = "https://api.quickrouter.ai/v1"
 HOST = "api.quickrouter.ai"
+RETRY_STATUSES = {429, 502, 503, 504}
+FALLBACK_STATUSES = RETRY_STATUSES | {500}
+MAX_RETRY_WAIT = 10.0
+Result = TypeVar("Result")
 
 
 class QuickRouterError(Exception):
-    pass
+    def __init__(self, message: str, *, status_code: int | None = None, retry_after: str | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after = retry_after
 
 
 class AuthenticationError(QuickRouterError):
@@ -30,6 +42,10 @@ class ServiceError(QuickRouterError):
 
 
 class RequestError(QuickRouterError):
+    pass
+
+
+class IncompleteStreamError(ServiceError):
     pass
 
 
@@ -84,12 +100,76 @@ def check(response: httpx.Response) -> None:
     if code == 403:
         raise AuthenticationError("QuickRouter returned 403. Check the API Key's permissions, model group and access policy.")
     if code == 429:
-        raise RateLimitError("QuickRouter returned 429. Check the account quota and request rate before retrying.")
+        raise RateLimitError(
+            "QuickRouter returned 429. Check the account quota and request rate before retrying.",
+            status_code=code, retry_after=response.headers.get("Retry-After"),
+        )
     if 500 <= code < 600:
-        raise ServiceError("QuickRouter returned a server error. Check service status before retrying.")
+        raise ServiceError(
+            "QuickRouter returned a server error. Check service status before retrying.",
+            status_code=code, retry_after=response.headers.get("Retry-After"),
+        )
     if 300 <= code < 400:
         raise ServiceError("QuickRouter returned an unexpected redirect. Check the API Base URL.")
     raise RequestError(f"QuickRouter returned HTTP {code}. Check the model ID, group and selected parameters.")
+
+
+def retry_after_seconds(value: str | None) -> float:
+    if not value:
+        return 0.0
+    value = value.strip()
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip("0")
+        return float(digits or "0") if len(digits) <= 2 else float("inf")
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo is not None:
+            return max(0.0, (date - datetime.now(timezone.utc)).total_seconds())
+    except (OverflowError, TypeError, ValueError):
+        pass
+    return 0.0
+
+
+def route_completion(
+    primary: str, fallback_model: str | None, max_retries: int,
+    attempt: Callable[[str], Iterator[Result]],
+) -> Iterator[Result]:
+    model, retries, wait_left = primary, 0, MAX_RETRY_WAIT
+    while True:
+        emitted = False
+        network_failure = False
+        try:
+            for item in attempt(model):
+                emitted = True
+                yield item
+            return
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+            network_failure = True
+            failure = ConnectionError("Could not reach QuickRouter or the connection was interrupted.")
+        except httpx.HTTPError:
+            raise ConnectionError("The QuickRouter HTTP request could not be completed.") from None
+        except QuickRouterError as error:
+            failure = error
+            network_failure = isinstance(error, IncompleteStreamError)
+        if emitted:
+            raise failure from None
+
+        can_retry = network_failure or failure.status_code in RETRY_STATUSES
+        can_fallback = network_failure or failure.status_code in FALLBACK_STATUSES
+        retrying = can_retry and retries < max_retries
+        if retrying:
+            backoff = 0.5 * 2 ** retries
+            retries += 1
+        elif can_fallback and fallback_model and model == primary:
+            model, retries, backoff = fallback_model, 0, 0.0
+        else:
+            raise failure from None
+        delay = max(backoff, retry_after_seconds(failure.retry_after))
+        if delay > wait_left:
+            raise failure from None
+        if delay:
+            sleep(delay)
+            wait_left -= delay
 
 
 def decode_json(raw: str) -> dict:

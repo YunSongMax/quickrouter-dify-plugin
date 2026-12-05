@@ -1,5 +1,6 @@
 import json
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -16,6 +17,7 @@ from dify_plugin.entities.model.message import (
 from dify_plugin.errors.model import CredentialsValidateFailedError, InvokeAuthorizationError
 
 import quickrouter_api as api
+from models import pricing
 from models.llm.llm import response_format
 
 
@@ -37,10 +39,19 @@ PRESETS = GPT_PRESETS + CLAUDE_PRESETS + GEMINI_PRESETS + DEEPSEEK_PRESETS + GRO
 CLIENT = httpx.Client
 
 
-def mock_http(handler):
-    return patch.object(api.httpx, "Client", side_effect=lambda **kw: CLIENT(
-        **kw, transport=httpx.MockTransport(handler),
-    ))
+@contextmanager
+def mock_http(handler, pricing_handler=None):
+    def dispatch(request):
+        if str(request.url) == pricing.CATALOG_URL:
+            assert "authorization" not in request.headers
+            assert request.method == "GET" and not request.content
+            return pricing_handler(request) if pricing_handler else httpx.Response(503)
+        return handler(request)
+
+    with patch.object(api.httpx, "Client", side_effect=lambda **kw: CLIENT(
+        **kw, transport=httpx.MockTransport(dispatch),
+    )), patch.object(pricing, "catalog", pricing.PricingCatalog()):
+        yield
 
 
 def yaml_at(relative):
@@ -75,7 +86,7 @@ class ProviderTests(unittest.TestCase):
         icon = ElementTree.parse(ROOT / "_assets" / manifest["icon"]).getroot()
         self.assertEqual(icon.attrib["viewBox"], "0 0 192 192")
         self.assertTrue(all(element.tag.split("}")[-1] in {"svg", "path", "title"} for element in icon.iter()))
-        self.assertEqual(manifest["network"]["domains"], [api.HOST])
+        self.assertEqual(manifest["network"]["domains"], [api.HOST, "quickrouter.ai"])
         provider = yaml_at(manifest["plugins"]["models"][0])
         self.assertEqual(set(provider["configurate_methods"]), {"predefined-model", "customizable-model"})
         credential = {field["variable"]: field for field in provider["provider_credential_schema"]["credential_form_schemas"]}
@@ -118,6 +129,10 @@ class ProviderTests(unittest.TestCase):
                 self.assertLessEqual(rules["max_tokens"]["default"], rules["max_tokens"]["max"])
                 self.assertEqual("json_schema" in rules, "structured-output" in expected)
                 self.assertEqual("response_format" in rules, "structured-output" in expected)
+                self.assertEqual(rules["fallback_model"]["type"], "string")
+                self.assertEqual(
+                    tuple(rules["max_retries"][key] for key in ("min", "default", "max")), (0, 2, 3),
+                )
 
     def test_provider_accepts_valid_models_list(self):
         def handler(request):
@@ -321,6 +336,10 @@ class InferenceTests(unittest.TestCase):
             "vision", "tool-call", "multi-tool-call", "stream-tool-call", "structured-output",
         })
         self.assertEqual(schema.parameter_rules[0].max, 3000)
+        self.assertEqual(
+            {rule.name for rule in schema.parameter_rules},
+            {"max_tokens", "fallback_model", "max_retries", "response_format", "json_schema"},
+        )
         with self.assertRaisesRegex(api.RequestError, "Max output tokens"):
             self.model.get_customizable_model_schema(custom, {**credentials, "max_output_tokens": "24001"})
 

@@ -7,7 +7,7 @@ QuickRouter is a model provider for Dify. It connects an LLM node or chat applic
 ## Install and connect
 
 1. In Dify 1.20.0 or later, open **Plugins → Install Plugins → Local Package File** and select `quickrouter-0.0.1.difypkg`. Local package installation depends on your workspace and signing policy. A development build is unsigned until accepted and signed through the Marketplace.
-2. Open **Settings → Model Provider → QuickRouter**. Create a key in the [QuickRouter console](https://api.quickrouter.ai/console/token) and paste it into **API Key**. Leave **API Base URL** blank to use `https://api.quickrouter.ai/v1`. The plugin runner needs outbound HTTPS to `api.quickrouter.ai`.
+2. Open **Settings → Model Provider → QuickRouter**. Create a key in the [QuickRouter console](https://api.quickrouter.ai/console/token) and paste it into **API Key**. Leave **API Base URL** blank to use `https://api.quickrouter.ai/v1`. The plugin runner needs outbound HTTPS to `api.quickrouter.ai` for inference and can reach `quickrouter.ai` for public prices.
 3. Save and choose an available model in a Dify LLM node. Start with a short prompt such as “Reply with exactly PONG”. The QuickRouter API uses your account's billing and quota. Check [current pricing](https://quickrouter.ai/pricing) before enabling automatic workflows.
 
 ## Models
@@ -32,5 +32,11 @@ To use another model, open **Add Model**, enter the exact ID listed for your key
 - **Structured output:** On a compatible route, set the response format to `json_schema` and supply an object schema. For example, use `{"type":"object","properties":{"status":{"type":"string"}},"required":["status"],"additionalProperties":false}`. The provider forwards the schema in the native API request.
 
 A 401 points to an invalid or inactive key. For 403, check the key's access policy and model group in the console. For 429, check request limits and quota. The base URL field accepts only the official QuickRouter HTTPS origin or its `/v1` URL.
+
+## Retries, fallback, and usage costs
+
+- **Retries per model** defaults to 2 and accepts 0–3. The plugin retries HTTP 429, 502, 503, 504, and transient connection or incomplete-stream errors before delivering any output. It uses exponential backoff and accepts both forms of `Retry-After`. If the requested delay exceeds the remaining 10-second recovery wait budget, the plugin surfaces the error without replaying early.
+- **Fallback model ID** is optional. Choose an ID permitted by the same key that supports the workflow's inputs, tools and output format. On an eligible failure, including HTTP 500, the plugin can send the same request to that model once the primary's retry policy is exhausted. For the fallback it chooses the output-limit field by model ID. Once Dify receives a stream chunk, the plugin surfaces later errors without restarting the stream. Requests that reached the upstream before a timeout may still appear in your account's usage.
+- **Pricing group** accepts the exact public group ID configured in the QuickRouter console. If left blank, the plugin selects the published group with a multiplier closest to 1.0 for the successful model. Dify's response usage shows a USD estimate using its reported prompt and completion token counts and the published per-million rates. Unknown models or groups, unavailable prices and missing usage produce zero-valued cost fields when usage is emitted. The estimate covers the successful response and excludes failed attempts, cache-specific rates, and other fees. Use the console for the actual bill.
 
 [Privacy policy](PRIVACY.md) · [Source repository](https://github.com/YunSongMax/quickrouter-dify-plugin)

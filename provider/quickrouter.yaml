@@ -45,6 +45,15 @@ provider_credential_schema:
     placeholder:
       en_US: Leave blank to use the official endpoint
       zh_Hans: 留空使用官方端点
+  - variable: pricing_group
+    label:
+      en_US: Pricing group
+      zh_Hans: 计价分组
+    type: text-input
+    required: false
+    placeholder:
+      en_US: Exact public group ID from the pricing page
+      zh_Hans: 填写报价页上的完整分组 ID
 model_credential_schema:
   model:
     label:
@@ -73,6 +82,15 @@ model_credential_schema:
     placeholder:
       en_US: Leave blank to use the official endpoint
       zh_Hans: 留空使用官方端点
+  - variable: pricing_group
+    label:
+      en_US: Pricing group
+      zh_Hans: 计价分组
+    type: text-input
+    required: false
+    placeholder:
+      en_US: Exact public group ID from the pricing page
+      zh_Hans: 填写报价页上的完整分组 ID
   - variable: context_size
     label:
       en_US: Context size

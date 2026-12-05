@@ -1,9 +1,9 @@
 import json
 import re
 from collections.abc import Generator, Mapping
+from contextlib import closing
 from time import monotonic
 
-import httpx
 from dify_plugin import LargeLanguageModel
 from dify_plugin.entities.model.llm import LLMResult, LLMResultChunk, LLMResultChunkDelta, LLMUsage
 from dify_plugin.entities.model.message import (
@@ -17,6 +17,7 @@ from dify_plugin.errors.model import (
 )
 
 import quickrouter_api as api
+from models import pricing
 
 
 ToolCall = AssistantPromptMessage.ToolCall
@@ -28,6 +29,17 @@ FEATURES = {
 RESPONSE_RULES = [
     {"name": "response_format", "type": "string", "options": ["text", "json_object", "json_schema"], "required": False},
     {"name": "json_schema", "use_template": "json_schema"},
+]
+RECOVERY_RULES = [
+    {
+        "name": "fallback_model", "type": "string",
+        "label": {"en_US": "Fallback model ID", "zh_Hans": "备用模型 ID"},
+        "help": {"en_US": "Use a compatible model on the same key. Leave blank to disable.", "zh_Hans": "填写同一密钥下的兼容模型，留空关闭。"},
+    },
+    {
+        "name": "max_retries", "type": "int", "default": 2, "min": 0, "max": 3,
+        "label": {"en_US": "Retries per model", "zh_Hans": "每个模型重试次数"},
+    },
 ]
 FORWARDED_PARAMETERS = {
     "temperature", "top_p", "presence_penalty", "frequency_penalty", "seed", "reasoning_effort",
@@ -123,7 +135,7 @@ def request_body(model, messages, parameters, tools, stop, stream, token_paramet
     return {key: value for key, value in body.items() if value is not None}
 
 
-def usage_of(raw, started):
+def usage_of(raw, started, model, pricing_group):
     raw = raw if isinstance(raw, dict) else {}
 
     def count(key, fallback=0):
@@ -134,6 +146,7 @@ def usage_of(raw, started):
     return LLMUsage.empty_usage().model_copy(update={
         "prompt_tokens": prompt, "completion_tokens": completion,
         "total_tokens": count("total_tokens", prompt + completion), "latency": monotonic() - started,
+        **pricing.usage_prices(model, pricing_group, prompt, completion),
     })
 
 
@@ -188,7 +201,7 @@ def collect_tool_fragments(fragments, accumulator):
                 call["function"][key] += value
 
 
-def stream_results(model, lines, started) -> Generator[LLMResultChunk, None, None]:
+def stream_results(model, lines, started, pricing_group) -> Generator[LLMResultChunk, None, None]:
     accumulated_calls = {}
     last_usage = None
     finish_reason = None
@@ -204,7 +217,7 @@ def stream_results(model, lines, started) -> Generator[LLMResultChunk, None, Non
         model_name = data.get("model") or model_name
         fingerprint = data.get("system_fingerprint") or fingerprint
         if isinstance(data.get("usage"), dict):
-            last_usage = usage_of(data["usage"], started)
+            last_usage = data["usage"]
         choices = data.get("choices") or []
         if not choices:
             continue
@@ -224,11 +237,12 @@ def stream_results(model, lines, started) -> Generator[LLMResultChunk, None, Non
                 index=0, message=AssistantPromptMessage(content=text),
             ))
     if not saw_choice or not (saw_done or finish_reason):
-        raise api.ServiceError("QuickRouter's stream ended without a complete chat response.")
+        raise api.IncompleteStreamError("QuickRouter's stream ended without a complete chat response.")
     calls = complete_tool_calls([accumulated_calls[i] for i in sorted(accumulated_calls)])
     yield LLMResultChunk(model=model_name, system_fingerprint=fingerprint, delta=LLMResultChunkDelta(
         index=0, message=AssistantPromptMessage(content="", tool_calls=calls),
-        usage=last_usage, finish_reason=finish_reason,
+        usage=usage_of(last_usage, started, model, pricing_group) if last_usage is not None else None,
+        finish_reason=finish_reason,
     ))
 
 
@@ -258,6 +272,7 @@ class QuickRouterLargeLanguageModel(LargeLanguageModel):
         output = integer(credentials.get("max_output_tokens") or "4096", "Max output tokens", context)
         features = [feature for option, flags in FEATURES.items() if credentials.get(option) == "enabled" for feature in flags]
         rules = [{"name": "max_tokens", "use_template": "max_tokens", "min": 1, "max": output}]
+        rules.extend(RECOVERY_RULES)
         if "structured-output" in features:
             rules.extend(RESPONSE_RULES)
         return AIModelEntity.model_validate({
@@ -281,35 +296,51 @@ class QuickRouterLargeLanguageModel(LargeLanguageModel):
         return sum((len(text) + 3) // 4 + sum(not c.isascii() for c in text) for text in text_items) + 4 * len(prompt_messages)
 
     def _invoke(self, model, credentials, prompt_messages, model_parameters, tools=None, stop=None, stream=True, user=None):
-        payload = request_body(model, prompt_messages, model_parameters, tools, stop, stream, self._token_parameter(model, credentials))
+        primary = api.model_id(model)
+        fallback = model_parameters.get("fallback_model")
+        if fallback is None or isinstance(fallback, str) and not fallback.strip():
+            fallback = None
+        else:
+            fallback = api.model_id(fallback)
+            if fallback == primary:
+                fallback = None
+        retries = model_parameters.get("max_retries", 2)
+        if type(retries) is not int or not 0 <= retries <= 3:
+            raise api.RequestError("Retries per model must be a whole number from 0 to 3.")
         started = monotonic()
+
+        def attempt(selected):
+            token_parameter = self._token_parameter(selected, credentials if selected == primary else {})
+            payload = request_body(selected, prompt_messages, model_parameters, tools, stop, stream, token_parameter)
+            return self._completion_attempt(selected, credentials, payload, started)
+
+        results = api.route_completion(primary, fallback, retries, attempt)
         if stream:
-            return self._stream(model, credentials, payload, started)
-        try:
-            with api.client(credentials) as client:
-                response = client.post("chat/completions", json=payload)
+            return results
+        with closing(results):
+            return next(results)
+
+    def _completion_attempt(self, model, credentials, payload, started):
+        pricing_group = credentials.get("pricing_group")
+        if payload["stream"]:
+            with api.client(credentials) as client, client.stream("POST", "chat/completions", json=payload) as response:
                 api.check(response)
-                data = api.decode_json(response.text)
-        except httpx.HTTPError:
-            raise api.ConnectionError("Could not reach the QuickRouter chat endpoint.") from None
+                if response.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "text/event-stream":
+                    raise api.ServiceError("QuickRouter did not return an SSE response for this streaming request.")
+                yield from stream_results(model, response.iter_lines(), started, pricing_group)
+            return
+        with api.client(credentials) as client:
+            response = client.post("chat/completions", json=payload)
+            api.check(response)
+            data = api.decode_json(response.text)
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise api.ServiceError("QuickRouter returned no chat completion choice.")
         message = choices[0].get("message")
         if not isinstance(message, dict):
             raise api.ServiceError("QuickRouter returned an invalid chat completion message.")
-        return LLMResult(
+        yield LLMResult(
             model=data.get("model") or model, system_fingerprint=data.get("system_fingerprint"),
             message=AssistantPromptMessage(content=output_text(message), tool_calls=complete_tool_calls(message.get("tool_calls") or [])),
-            usage=usage_of(data.get("usage"), started),
+            usage=usage_of(data.get("usage"), started, model, pricing_group),
         )
-
-    def _stream(self, model, credentials, payload, started):
-        try:
-            with api.client(credentials) as client, client.stream("POST", "chat/completions", json=payload) as response:
-                api.check(response)
-                if response.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "text/event-stream":
-                    raise api.ServiceError("QuickRouter did not return an SSE response for this streaming request.")
-                yield from stream_results(model, response.iter_lines(), started)
-        except httpx.HTTPError:
-            raise api.ConnectionError("The QuickRouter stream could not connect or was interrupted.") from None
