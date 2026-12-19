@@ -2,13 +2,21 @@
 
 [Simplified Chinese](readme/README_zh_Hans.md)
 
-QuickRouter is a model provider for Dify. It connects an LLM node or chat application to the QuickRouter OpenAI-compatible API and supports streaming chat, function tools, image inputs and native JSON Schema on compatible model routes.
+[QuickRouter](https://quickrouter.ai) is a model provider for Dify. It connects an LLM node or chat application to the QuickRouter OpenAI-compatible API and supports streaming chat, function tools, image inputs and native JSON Schema on compatible model routes.
 
 ## Install and connect
 
-1. In Dify 1.20.0 or later, open **Plugins → Install Plugins → Local Package File** and select `quickrouter-0.0.1.difypkg`. Local package installation depends on your workspace and signing policy. A development build is unsigned until accepted and signed through the Marketplace.
+1. In Dify 1.20.0 or later, install [QuickRouter from the Dify Marketplace](https://marketplace.dify.ai/plugin/yunsongmax/quickrouter). For a local build, use **Plugins → Install Plugins → Local Package File** and choose `quickrouter-0.0.1.difypkg` if your workspace permits unsigned packages.
 2. Open **Settings → Model Provider → QuickRouter**. Create a key in the [QuickRouter console](https://api.quickrouter.ai/console/token) and paste it into **API Key**. Leave **API Base URL** blank to use `https://api.quickrouter.ai/v1`. The plugin runner needs outbound HTTPS to `api.quickrouter.ai` for inference and can reach `quickrouter.ai` for public prices.
 3. Save and choose an available model in a Dify LLM node. Start with a short prompt such as “Reply with exactly PONG”. The QuickRouter API uses your account's billing and quota. Check [current pricing](https://quickrouter.ai/pricing) before enabling automatic workflows.
+
+## Configure a chat node
+
+Start with `claude-sonnet-5-5` if it appears in your key’s model group. Run a short text prompt with tools disabled. Check the returned text and usage in the run details before enabling streaming or a fallback model. For a custom model, copy the ID from the [live catalog](https://quickrouter.ai/models) and check that its route supports Chat Completions.
+
+This plugin uses the OpenAI-compatible base URL `https://api.quickrouter.ai/v1` even for Claude models. A separate Anthropic Messages client uses `https://api.quickrouter.ai` without `/v1` and appends `/v1/messages`. See the [Claude Code migration guide](https://quickrouter.ai/blog/claude-code-anthropic-base-url-migration-guide) for that client.
+
+For an IDE using the same model, follow [QuickRouter Switch setup for 19 clients](https://doc.quickrouter.ai/docs/tutorial-quickstart-tool.html). Configure Dify credentials separately in the workspace.
 
 ## Models
 
@@ -34,6 +42,8 @@ To use another model, open **Add Model**, enter the exact ID listed for your key
 A 401 points to an invalid or inactive key. For 403, check the key's access policy and model group in the console. For 429, check request limits and quota. The base URL field accepts only the official QuickRouter HTTPS origin or its `/v1` URL.
 
 ## Retries, fallback, and usage costs
+
+For a worked example, see [Configuring fallback routing in Dify](https://quickrouter.ai/blog/dify-quickrouter-plugin-fallback-routing) (in Chinese).
 
 - **Retries per model** defaults to 2 and accepts 0–3. The plugin retries HTTP 429, 502, 503, 504, and transient connection or incomplete-stream errors before delivering any output. It uses exponential backoff and accepts both forms of `Retry-After`. If the requested delay exceeds the remaining 10-second recovery wait budget, the plugin surfaces the error without replaying early.
 - **Fallback model ID** is optional. Choose an ID permitted by the same key that supports the workflow's inputs, tools and output format. On an eligible failure, including HTTP 500, the plugin can send the same request to that model once the primary's retry policy is exhausted. For the fallback it chooses the output-limit field by model ID. Once Dify receives a stream chunk, the plugin surfaces later errors without restarting the stream. Requests that reached the upstream before a timeout may still appear in your account's usage.
